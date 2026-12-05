@@ -662,8 +662,9 @@ async def main(page: ft.Page):
     # ========================================================
     # LISTE DES RÉSULTATS
     # ========================================================
-    liste_resultat = ft.Column(
+    liste_resultat = ft.ListView(
         spacing=12,
+        padding=ft.Padding.only(bottom=16), 
         scroll=ft.ScrollMode.AUTO,
         expand=True
     )
@@ -727,81 +728,82 @@ async def main(page: ft.Page):
 
             liste_resultat.controls.append(carte)
 
-        page.update()
-        zone_chargement_bloquee = True
+        zone_chargement_bloquee = False
 
-        if not mode_recherche:
+        page.update()
+        if not mode_recherche and index_fin<len(pays_liste):
             page.run_task(precharger_cartes)
 
     # ========================================================
-    # CHARGEMENT VERS LE BAS
+    # CHARGEMENT PRODRESSIF DES PAYS
     # ========================================================
     def charger_suivants():
-        if index_fin >= len(pays_liste):
+        nonlocal index_fin
+        nonlocal zone_chargement_bloquee
+
+        if mode_recherche or zone_chargement_bloquee:
             return
+        #Bloquer les deplacement multiples.
+        zone_chargement_bloquee=True 
 
-        nouveau_debut = min(
-            index_debut + PAS_CHARGEMENT,
+        debut=index_fin
+        fin=min(
+            debut+PAS_CHARGEMENT,
             len(pays_liste)
         )
+        #ajouter les pays suivants sans supprimer les anciens
+        for index in range(debut, fin):
+            pays=pays_liste[index]
 
-        nouveau_fin = min(
-            nouveau_debut + NOMBRE_AFFICHER,
-            len(pays_liste)
-        )
+            #recuperer la carte prechargée si disponible.
+            carte=cartes_prechargees.pop(pays,None)
 
-        charger_fenetre(
-            nouveau_debut,
-            nouveau_fin
-        )
+            if carte is None:
+               carte=creer_carte_pays(
+                    page,
+                    pays,
+                    base_de_donner_pays[pays]
+            )
+            #ajouter la fin de la liste
+            liste_resultat.controls.append(carte)
 
-    # ========================================================
-    # CHARGEMENT VERS LE HAUT
-    # ========================================================
-    def charger_precedents():
-        if index_debut <= 0:
-            return
+        index_fin=fin
 
-        nouveau_debut = max(
-            0,
-            index_debut - PAS_CHARGEMENT
-        )
+        page.update()
 
-        nouveau_fin = min(
-            nouveau_debut + NOMBRE_AFFICHER,
-            len(pays_liste)
-        )
+        #preparer le prochain groupe en arriere-plan
+        if index_fin<len(pays_liste):
+            page.run_task(precharger_cartes)
 
-        charger_fenetre(
-            nouveau_debut,
-            nouveau_fin
-        )
-
-    # ========================================================
-    # DÉTECTION DU DÉFILEMENT
-    # ========================================================
+        #=====================================================
+        #DETECTION DU DEFILEMENT
+        #=====================================================
     def gerer_defilement(e):
         nonlocal zone_chargement_bloquee
 
         if mode_recherche:
             return
 
-        proche_haut = e.pixels <= 300
-        proche_bas = e.pixels >= e.max_scroll_extent - 800
-
-        if not proche_haut and not proche_bas:
-            zone_chargement_bloquee = False
+        if index_fin >= len(pays_liste):
             return
 
-        if zone_chargement_bloquee:
+        distance_restante=(
+            e.max_scroll_extent-e.pixels
+        )
+        #reactiver le chargement lorsqu'on s'eloigne du bas.
+        if distance_restante> 1200:
+            zone_chargement_bloquee=False 
             return
 
-        if proche_bas:
+        #charger avant d'atteindre la toute fin.
+        if(
+            distance_restante<=900 
+            and not zone_chargement_bloquee
+        ):
             charger_suivants()
-        elif proche_haut:
-            charger_precedents()
 
-    liste_resultat.on_scroll = gerer_defilement
+    liste_resultat.on_scroll=gerer_defilement
+
 
     # ========================================================
     # RECHERCHE
@@ -816,6 +818,7 @@ async def main(page: ft.Page):
         liste_resultat.controls.clear()
 
         if texte_recherche == "":
+            cartes_prechargees.clear()
             mode_recherche = False
             charger_fenetre(
                 0,
