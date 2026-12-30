@@ -403,7 +403,7 @@ def creer_ligne_numero(page, icone, titre, numero, couleur_icone):
 # ============================================================
 def creer_carte_pays(page, pays, numeros):
 
-    ligne_principal = [
+    lignes_principales = [
         creer_ligne_numero(
             page,
             ft.Icons.LOCAL_POLICE,
@@ -483,9 +483,7 @@ def creer_carte_pays(page, pays, numeros):
             )
             icone_fleche.rotate = 0
 
-        texte_bouton.update()
-        icone_fleche.update()
-        details_supplementaires.update()
+        page.update()
 
     contenu_carte = [
         ft.Row(
@@ -516,7 +514,7 @@ def creer_carte_pays(page, pays, numeros):
             )
         ),
         ft.Column(
-            controls=ligne_principal,
+            controls=lignes_principales,
             spacing=10
         )
     ]
@@ -621,7 +619,7 @@ async def main(page: ft.Page):
     NOMBRE_AFFICHER = 40
     NOMBRE_PRECHARGES = 20
     PAS_CHARGEMENT = 20
-
+    TAILLE_GROUPE = 4
     pays_liste = [pays_par_defaut] + [
         pays
         for pays in base_de_donner_pays.keys()
@@ -633,13 +631,58 @@ async def main(page: ft.Page):
     mode_recherche = False
     prechargement_en_cours = False
     zone_chargement_bloquee = False
+    generation_fenetre = 0
+    # cartes actuellement affichées
+    cartes_actuelles = {}
+    # cartes préparées en réserve
     cartes_prechargees = {}
+
+    def creer_ou_recuperer_carte(pays):
+        carte = cartes_prechargees.pop(pays, None)
+
+        if carte is None:
+            carte = creer_carte_pays(
+                page,
+                pays,
+                base_de_donner_pays[pays]
+            )
+        carte.key = f"carte-pays-{pays}"
+        return carte
+
+    def nettoyer_cache_cartes():
+
+        indices_autorises = set(
+            range(
+                max(0, index_debut - NOMBRE_PRECHARGES),
+                index_debut
+            )
+        )
+
+        indices_autorises.update(
+            range(
+                index_fin,
+                min(
+                    len(pays_liste),
+                    index_fin + NOMBRE_PRECHARGES
+                )
+            )
+        )
+
+        pays_autorises = {
+            pays_liste[i]
+            for i in indices_autorises
+        }
+
+        for pays in list(cartes_prechargees):
+
+            if pays not in pays_autorises:
+                cartes_prechargees.pop(pays, None)
 
     # ========================================================
     # THÈME
     # ========================================================
     en_tete = ft.Text(
-        "number",
+        "Numéros importants",
         size=32,
         weight=ft.FontWeight.BOLD
     )
@@ -664,156 +707,356 @@ async def main(page: ft.Page):
     # ========================================================
     liste_resultat = ft.ListView(
         spacing=12,
-        padding=ft.Padding.only(bottom=16), 
+        padding=ft.Padding.only(bottom=16),
         scroll=ft.ScrollMode.AUTO,
-        expand=True
+        expand=True,
+        build_controls_on_demand=False,
+        scroll_interval=25
     )
 
     # ========================================================
     # PRÉCHARGEMENT DES CARTES
     # ========================================================
     async def precharger_cartes():
+
         nonlocal prechargement_en_cours
 
         if prechargement_en_cours or mode_recherche:
             return
 
         prechargement_en_cours = True
+        generation = generation_fenetre
 
         try:
-            debut = index_fin
-            fin = min(
-                debut + NOMBRE_PRECHARGES,
-                len(pays_liste)
+
+            indices_a_preparer = list(
+                range(
+                    max(0, index_debut - NOMBRE_PRECHARGES),
+                    index_debut
+                )
             )
 
-            for index in range(debut, fin):
+            indices_a_preparer.extend(
+                range(
+                    index_fin,
+                    min(
+                        len(pays_liste),
+                        index_fin + NOMBRE_PRECHARGES
+                    )
+                )
+            )
+
+            for index in indices_a_preparer:
+
+                if (
+                    mode_recherche
+                    or generation_fenetre != generation
+                ):
+                    break
+
                 pays = pays_liste[index]
 
-                if pays not in cartes_prechargees:
-                    cartes_prechargees[pays] = creer_carte_pays(
-                        page,
-                        pays,
-                        base_de_donner_pays[pays]
+                if (
+                    pays not in cartes_actuelles
+                    and pays not in cartes_prechargees
+                ):
+
+                    cartes_prechargees[pays] = (
+                        creer_ou_recuperer_carte(pays)
                     )
-
                 await asyncio.sleep(0)
-
         finally:
             prechargement_en_cours = False
 
+    async def lancer_prechargement():
+        await asyncio.sleep(0)
+        await precharger_cartes()
+
     # ========================================================
-    # CHARGEMENT D'UNE FENÊTRE DE PAYS
+    # CHARGEMENT INITIAL DE 40 CARTES
     # ========================================================
     def charger_fenetre(debut, fin):
+
         nonlocal index_debut, index_fin
         nonlocal zone_chargement_bloquee
+        nonlocal generation_fenetre
+
+        generation_fenetre += 1
 
         index_debut = max(0, debut)
-        index_fin = min(len(pays_liste), fin)
 
+        index_fin = min(
+            len(pays_liste),
+            fin,
+            index_debut + NOMBRE_AFFICHER
+        )
+
+        cartes_actuelles.clear()
         liste_resultat.controls.clear()
 
         for index in range(index_debut, index_fin):
+
             pays = pays_liste[index]
 
-            carte = cartes_prechargees.pop(pays, None)
+            carte = creer_ou_recuperer_carte(pays)
 
-            if carte is None:
-                carte = creer_carte_pays(
-                    page,
-                    pays,
-                    base_de_donner_pays[pays]
-                )
+            cartes_actuelles[pays] = carte
 
             liste_resultat.controls.append(carte)
 
         zone_chargement_bloquee = False
 
+        nettoyer_cache_cartes()
+
         page.update()
-        if not mode_recherche and index_fin<len(pays_liste):
-            page.run_task(precharger_cartes)
+
+        if (
+            not mode_recherche
+            and index_fin < len(pays_liste)
+        ):
+            page.run_task(lancer_prechargement)
 
     # ========================================================
-    # CHARGEMENT PRODRESSIF DES PAYS
+    # DÉPLACEMENT DE LA FENÊTRE GLISSANTE
     # ========================================================
-    def charger_suivants():
-        nonlocal index_fin
+    async def deplacer_fenetre(direction):
+
+        nonlocal index_debut, index_fin
+        nonlocal zone_chargement_bloquee
+        nonlocal generation_fenetre
+
+        try:
+
+            if mode_recherche:
+                return
+
+            # invalider un ancien préchargement
+            generation_fenetre += 1
+
+            while prechargement_en_cours:
+                await asyncio.sleep(0)
+
+            ancien_debut = index_debut
+            ancien_fin = index_fin
+
+            anciennes_cartes = dict(cartes_actuelles)
+
+            if direction == "bas":
+
+                nouveau_debut = min(
+                    ancien_debut + PAS_CHARGEMENT,
+                    max(
+                        0,
+                        len(pays_liste) - NOMBRE_AFFICHER
+                    )
+                )
+
+                pays_ancre = pays_liste[ancien_fin - 1]
+            else:
+
+                nouveau_debut = max(
+                    0,
+                    ancien_debut - PAS_CHARGEMENT
+                )
+                pays_ancre = pays_liste[ancien_debut]
+
+            if nouveau_debut == ancien_debut:
+                return
+
+            nouveau_fin = min(
+                len(pays_liste),
+                nouveau_debut + NOMBRE_AFFICHER
+            )
+
+            pays_cibles = pays_liste[
+                nouveau_debut:nouveau_fin
+            ]
+
+            pays_cibles_set = set(pays_cibles)
+
+            # mettre les anciennes cartes sorties de la fenêtre
+            # dans la réserve.
+            for pays, carte in anciennes_cartes.items():
+
+                if pays not in pays_cibles_set:
+                    cartes_prechargees[pays] = carte
+
+            index_debut = nouveau_debut
+            index_fin = nouveau_fin
+
+            liste_resultat.controls.clear()
+
+            nouvelles_cartes = {}
+
+            # -------------------------------------------------
+            # DÉFILEMENT VERS LE BAS
+            # -------------------------------------------------
+            if direction == "bas":
+                # conserver les 20 cartes communes
+                for pays in pays_cibles:
+
+                    if pays in anciennes_cartes:
+
+                        carte = anciennes_cartes[pays]
+
+                        nouvelles_cartes[pays] = carte
+
+                        liste_resultat.controls.append(carte)
+                cartes_actuelles.clear()
+                cartes_actuelles.update(nouvelles_cartes)
+
+                page.update()
+
+                # repositionner la liste sur la dernière
+                # ancienne carte commune.
+                await asyncio.sleep(0)
+
+                await liste_resultat.scroll_to(
+                    scroll_key=f"carte-pays-{pays_ancre}",
+                    duration=0
+                )
+
+                # ajouter progressivement les 20 nouveaux pays.
+                pays_a_ajouter = [
+                    pays
+                    for pays in pays_cibles
+                    if pays not in nouvelles_cartes
+                ]
+
+                for debut_groupe in range(
+                    0,
+                    len(pays_a_ajouter),
+                    TAILLE_GROUPE
+                ):
+
+                    groupe = pays_a_ajouter[
+                        debut_groupe:
+                        debut_groupe + TAILLE_GROUPE
+                    ]
+
+                    for pays in groupe:
+
+                        carte = creer_ou_recuperer_carte(pays)
+
+                        nouvelles_cartes[pays] = carte
+                        cartes_actuelles[pays] = carte
+
+                        liste_resultat.controls.append(carte)
+
+                    page.update()
+
+                    await asyncio.sleep(0)
+
+            # -------------------------------------------------
+            # DÉFILEMENT VERS LE HAUT
+            # -------------------------------------------------
+            else:
+
+                for pays in pays_cibles:
+
+                    carte = anciennes_cartes.get(pays)
+
+                    if carte is None:
+                        carte = creer_ou_recuperer_carte(pays)
+
+                    nouvelles_cartes[pays] = carte
+                cartes_actuelles.clear()
+                cartes_actuelles.update(nouvelles_cartes)
+
+                liste_resultat.controls.extend(
+                    nouvelles_cartes.values()
+                )
+
+                page.update()
+            nettoyer_cache_cartes()
+
+            # repositionnement sur le même pays.
+            await asyncio.sleep(0)
+
+            await liste_resultat.scroll_to(
+                scroll_key=f"carte-pays-{pays_ancre}",
+                duration=0
+            )
+
+            await asyncio.sleep(0.12)
+
+            # préparer les pays voisins.
+            if (
+                index_debut > 0
+                or index_fin < len(pays_liste)
+            ):
+                page.run_task(lancer_prechargement)
+        finally:
+            zone_chargement_bloquee = False
+
+    # ========================================================
+    # DEMANDE DE DÉPLACEMENT
+    # ========================================================
+    def demander_deplacement(direction):
+
         nonlocal zone_chargement_bloquee
 
         if mode_recherche or zone_chargement_bloquee:
             return
-        #Bloquer les deplacement multiples.
-        zone_chargement_bloquee=True 
+        if direction == "bas":
 
-        debut=index_fin
-        fin=min(
-            debut+PAS_CHARGEMENT,
-            len(pays_liste)
+            if index_fin >= len(pays_liste):
+                return
+
+        else:
+
+            if index_debut <= 0:
+                return
+
+        zone_chargement_bloquee = True
+
+        page.run_task(
+            deplacer_fenetre,
+            direction
         )
-        #ajouter les pays suivants sans supprimer les anciens
-        for index in range(debut, fin):
-            pays=pays_liste[index]
 
-            #recuperer la carte prechargée si disponible.
-            carte=cartes_prechargees.pop(pays,None)
-
-            if carte is None:
-               carte=creer_carte_pays(
-                    page,
-                    pays,
-                    base_de_donner_pays[pays]
-            )
-            #ajouter la fin de la liste
-            liste_resultat.controls.append(carte)
-
-        index_fin=fin
-
-        page.update()
-
-        #preparer le prochain groupe en arriere-plan
-        if index_fin<len(pays_liste):
-            page.run_task(precharger_cartes)
-
-        #=====================================================
-        #DETECTION DU DEFILEMENT
-        #=====================================================
+    # ========================================================
+    # DÉTECTION DU DÉFILEMENT
+    # ========================================================
     def gerer_defilement(e):
-        nonlocal zone_chargement_bloquee
 
-        if mode_recherche:
+        if mode_recherche or zone_chargement_bloquee:
             return
-
-        if index_fin >= len(pays_liste):
-            return
-
-        distance_restante=(
-            e.max_scroll_extent-e.pixels
-        )
-        #reactiver le chargement lorsqu'on s'eloigne du bas.
-        if distance_restante> 1200:
-            zone_chargement_bloquee=False 
-            return
-
-        #charger avant d'atteindre la toute fin.
-        if(
-            distance_restante<=900 
-            and not zone_chargement_bloquee
+        # détecter l'approche de la fin.
+        if (
+            index_fin < len(pays_liste)
+            and e.extent_after <= max(
+                500,
+                e.viewport_dimension
+            )
         ):
-            charger_suivants()
 
-    liste_resultat.on_scroll=gerer_defilement
+            demander_deplacement("bas")
+            return
+        # détecter le retour vers le début
+        if (
+            index_debut > 0
+            and e.extent_before <= 100
+        ):
 
+            demander_deplacement("haut")
+    liste_resultat.on_scroll = gerer_defilement
 
     # ========================================================
     # RECHERCHE
     # ========================================================
     def filtrer(e):
         nonlocal mode_recherche
+        nonlocal generation_fenetre
 
         texte_recherche = enlever_accents(
             (e.control.value or "").lower().strip()
         )
+
+        generation_fenetre += 1
+
+        cartes_prechargees.clear()
+        cartes_actuelles.clear()
 
         liste_resultat.controls.clear()
 
@@ -840,17 +1083,18 @@ async def main(page: ft.Page):
                 resultats.append(pays)
 
         for pays in resultats[:NOMBRE_AFFICHER]:
-            liste_resultat.controls.append(
-                creer_carte_pays(
-                    page,
-                    pays,
-                    base_de_donner_pays[pays]
-                )
+
+            carte = creer_carte_pays(
+                page,
+                pays,
+                base_de_donner_pays[pays]
             )
+
+            liste_resultat.controls.append(carte)
 
         page.update()
 
-    champ_recherhe = ft.TextField(
+    champ_recherche = ft.TextField(
         hint_text="Rechercher un pays...",
         prefix_icon=ft.Icons.SEARCH,
         border_radius=15,
@@ -885,7 +1129,12 @@ async def main(page: ft.Page):
     # ========================================================
     # PAGE D'ACCUEIL
     # ========================================================
-    def afficher_acceuil():
+    def afficher_accueil():
+        nonlocal mode_recherche
+
+        mode_recherche = False
+        champ_recherche.value = ""
+
         page.clean()
 
         page.add(
@@ -901,7 +1150,7 @@ async def main(page: ft.Page):
                             en_tete,
                             sous_titre,
                             ft.Container(height=10),
-                            champ_recherhe,
+                            champ_recherche,
                             ft.Container(height=10),
                             liste_resultat
                         ],
@@ -1006,7 +1255,9 @@ async def main(page: ft.Page):
                     if pays != pays_par_defaut
                 ]
 
-                cartes_prechargees.clear()
+            # Vider la réserve : les cartes gardent les couleurs
+            # de l'ancien thème.
+            cartes_prechargees.clear()
 
             await preferences.set(
                 "important_numbers.pays_par_defaut",
@@ -1014,7 +1265,7 @@ async def main(page: ft.Page):
             )
 
             page.pop_dialog()
-            afficher_acceuil()
+            afficher_accueil()
 
         page.show_dialog(
             ft.AlertDialog(
@@ -1048,7 +1299,7 @@ async def main(page: ft.Page):
         await page.close_drawer()
 
         if index == 0:
-            afficher_acceuil()
+            afficher_accueil()
         elif index == 1:
             afficher_a_propos()
         elif index == 2:
@@ -1096,7 +1347,7 @@ async def main(page: ft.Page):
     # ========================================================
     # AFFICHAGE INITIAL
     # ========================================================
-    afficher_acceuil()
+    afficher_accueil()
 
 
 # ============================================================
