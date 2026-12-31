@@ -1304,7 +1304,407 @@ async def main(page: ft.Page):
             afficher_a_propos()
         elif index == 2:
             afficher_parametres()
+        elif index == 3:
+            afficher_signalement()
 
+    # =======================================================
+    # PAGE SIGNALER UN NUMERO INCORRECT
+    # =======================================================
+    
+    def afficher_signalement():
+
+        choix_pays_signalement = ft.Dropdown(
+            label="Pays concerné",
+            value=pays_par_defaut,
+            options=[
+                ft.DropdownOption(pays)
+                for pays in base_de_donner_pays.keys()
+            ],
+            expand=True
+        )
+
+        lignes_correction = []
+
+        conteneur_lignes = ft.Column(
+            spacing=12
+        )
+
+        commentaire_signalement = ft.TextField(
+            label="Informations complémentaires",
+            hint_text="Expliquez éventuellement votre remarque...",
+            multiline=True,
+            min_lines=2,
+            max_lines=4
+        )
+
+        # ---------------------------------------------------
+        # AJOUTER UNE LIGNE DE CORRECTION
+        # ---------------------------------------------------
+        def ajouter_ligne(e=None):
+
+            choix_service = ft.Dropdown(
+                label="Service concerné",
+                value="Police",
+                options=[
+                    ft.DropdownOption("Police"),
+                    ft.DropdownOption("Ambulance"),
+                    ft.DropdownOption("Pompiers"),
+                    ft.DropdownOption("Autre service")
+                ],
+                expand=True
+            )
+
+            nom_service = ft.TextField(
+                label="Nom du service supplémentaire",
+                hint_text="Exemple : hôpital, gendarmerie...",
+                visible=False
+            )
+
+            ancien_numero = ft.TextField(
+                label="Numéro actuellement affiché",
+                hint_text="Numéro à corriger"
+            )
+
+            nouveau_numero = ft.TextField(
+                label="Numéro correct proposé",
+                hint_text="Saisir le numéro proposé"
+            )
+
+            def changer_service(ev):
+                nom_service.visible = (
+                    choix_service.value == "Autre service"
+                )
+                page.update()
+
+            choix_service.on_change = changer_service
+
+            bloc = ft.Container(
+                padding=12,
+                border_radius=12,
+                border=ft.Border.all(
+                    1,
+                    ft.Colors.GREY_500
+                ),
+                content=ft.Column(
+                    controls=[
+                        choix_service,
+                        nom_service,
+                        ancien_numero,
+                        nouveau_numero
+                    ],
+                    spacing=10
+                )
+            )
+
+            donnees = {
+                "bloc": bloc,
+                "service": choix_service,
+                "nom_service": nom_service,
+                "ancien": ancien_numero,
+                "nouveau": nouveau_numero
+            }
+
+            lignes_correction.append(donnees)
+
+            conteneur_lignes.controls.append(
+                ft.Column(
+                    controls=[
+                        bloc,
+                        ft.Row(
+                            controls=[
+                                ft.TextButton(
+                                    "Supprimer cette correction",
+                                    icon=ft.Icons.DELETE_OUTLINE,
+                                    on_click=lambda ev, ligne=donnees:
+                                        supprimer_ligne(ligne)
+                                )
+                            ],
+                            alignment=ft.MainAxisAlignment.END
+                        )
+                    ],
+                    spacing=2
+                )
+            )
+
+            page.update()
+
+        # ---------------------------------------------------
+        # SUPPRIMER UNE LIGNE DE CORRECTION
+        # ---------------------------------------------------
+        def supprimer_ligne(ligne):
+
+            if ligne not in lignes_correction:
+                return
+
+            lignes_correction.remove(ligne)
+
+            conteneur_lignes.controls.clear()
+
+            for donnees in lignes_correction:
+
+                bloc = donnees["bloc"]
+
+                conteneur_lignes.controls.append(
+                    ft.Column(
+                        controls=[
+                            bloc,
+                            ft.Row(
+                                controls=[
+                                    ft.TextButton(
+                                        "Supprimer cette correction",
+                                        icon=ft.Icons.DELETE_OUTLINE,
+                                        on_click=lambda ev, item=donnees:
+                                            supprimer_ligne(item)
+                                    )
+                                ],
+                                alignment=ft.MainAxisAlignment.END
+                            )
+                        ],
+                        spacing=2
+                    )
+                )
+
+            page.update()
+
+        # ---------------------------------------------------
+        # VÉRIFICATION DU FORMULAIRE
+        # ---------------------------------------------------
+        def preparer_signalement(e):
+
+            if not choix_pays_signalement.value:
+                return
+
+            if not lignes_correction:
+
+                page.show_dialog(
+                    ft.AlertDialog(
+                        modal=True,
+                        title=ft.Text("Correction manquante"),
+                        content=ft.Text(
+                            "Ajoutez au moins une correction."
+                        ),
+                        actions=[
+                            ft.TextButton(
+                                "OK",
+                                on_click=lambda ev: page.pop_dialog()
+                            )
+                        ]
+                    )
+                )
+                return
+
+            resume = []
+
+            for index, ligne in enumerate(
+                lignes_correction,
+                start=1
+            ):
+
+                service = ligne["service"].value
+
+                if service == "Autre service":
+
+                    service = ligne["nom_service"].value.strip()
+
+                    if not service:
+
+                        page.show_dialog(
+                            ft.AlertDialog(
+                                modal=True,
+                                title=ft.Text("Service manquant"),
+                                content=ft.Text(
+                                    f"Précisez le nom du service "
+                                    f"de la correction {index}."
+                                ),
+                                actions=[
+                                    ft.TextButton(
+                                        "OK",
+                                        on_click=lambda ev: page.pop_dialog()
+                                    )
+                                ]
+                            )
+                        )
+                        return
+
+                ancien = ligne["ancien"].value.strip()
+                nouveau = ligne["nouveau"].value.strip()
+
+                if not nouveau:
+
+                    page.show_dialog(
+                        ft.AlertDialog(
+                            modal=True,
+                            title=ft.Text("Numéro manquant"),
+                            content=ft.Text(
+                                f"Saisissez le numéro proposé "
+                                f"pour la correction {index}."
+                            ),
+                            actions=[
+                                ft.TextButton(
+                                    "OK",
+                                    on_click=lambda ev: page.pop_dialog()
+                                )
+                            ]
+                        )
+                    )
+                    return
+
+                resume.append(
+                    f"{index}. {service}\n"
+                    f"Numéro affiché : {ancien or 'Non renseigné'}\n"
+                    f"Numéro proposé : {nouveau}"
+                )
+
+            commentaire = (
+                commentaire_signalement.value or ""
+            ).strip()
+
+            contenu_resume = (
+                f"Pays : {choix_pays_signalement.value}\n\n"
+                + "\n\n".join(resume)
+            )
+
+            if commentaire:
+                contenu_resume += (
+                    "\n\nInformations complémentaires :\n"
+                    + commentaire
+                )
+
+            page.show_dialog(
+                ft.AlertDialog(
+                    modal=True,
+                    title=ft.Text("Vérification du signalement"),
+                    content=ft.Column(
+                        controls=[
+                            ft.Text(
+                                contenu_resume,
+                                selectable=True
+                            ),
+                            ft.Divider(),
+                            ft.Text(
+                                "Attention : ce signalement est "
+                                "uniquement préparé sur cette version. "
+                                "Il n'a pas encore été envoyé."
+                            )
+                        ],
+                        tight=True,
+                        scroll=ft.ScrollMode.AUTO
+                    ),
+                    actions=[
+                        ft.TextButton(
+                            "Fermer",
+                            on_click=lambda ev: page.pop_dialog()
+                        )
+                    ]
+                )
+            )
+
+        # ---------------------------------------------------
+        # CONSTRUCTION DE LA PAGE
+        # ---------------------------------------------------
+        contenu_signalement = ft.Column(
+            controls=[
+                barre_du_haut,
+
+                ft.Container(height=10),
+
+                ft.Text(
+                    "Signaler un numéro incorrect",
+                    size=25,
+                    weight=ft.FontWeight.BOLD
+                ),
+
+                ft.Text(
+                    "Aidez-nous à améliorer la fiabilité "
+                    "des numéros d'urgence."
+                ),
+
+                ft.Container(height=10),
+
+                choix_pays_signalement,
+
+                ft.Container(height=10),
+
+                ft.Text(
+                    "Numéros à corriger",
+                    size=18,
+                    weight=ft.FontWeight.BOLD
+                ),
+
+                ft.Text(
+                    "Vous pouvez ajouter plusieurs corrections "
+                    "pour un même pays."
+                ),
+
+                conteneur_lignes,
+
+                ft.OutlinedButton(
+                    "Ajouter une autre correction",
+                    icon=ft.Icons.ADD_CIRCLE_OUTLINE,
+                    on_click=ajouter_ligne
+                ),
+
+                ft.Container(height=10),
+
+                commentaire_signalement,
+
+                ft.Container(height=10),
+
+                ft.Container(
+                    padding=12,
+                    border_radius=10,
+                    bgcolor=(
+                        "#252525"
+                        if page.theme_mode == ft.ThemeMode.DARK
+                        else "#F1F1F1"
+                    ),
+                    content=ft.Text(
+                        "Les propositions seront vérifiées avant "
+                        "toute modification des numéros de "
+                        "l'application. L'envoi sera disponible "
+                        "dans une prochaine version.",
+                        size=12
+                    )
+                ),
+
+                ft.Container(height=10),
+
+                ft.ElevatedButton(
+                    "Vérifier le signalement",
+                    icon=ft.Icons.VERIFIED_OUTLINED,
+                    on_click=preparer_signalement,
+                    expand=True
+                )
+            ],
+            spacing=8,
+            expand=True,
+            scroll=ft.ScrollMode.AUTO
+        )
+
+        page.clean()
+
+        page.add(
+            ft.SafeArea(
+                expand=True,
+                content=ft.Container(
+                    expand=True,
+                    padding=ft.Padding.symmetric(
+                        horizontal=16,
+                        vertical=10
+                    ),
+                    content=contenu_signalement
+                )
+            )
+        )
+
+        page.drawer.selected_index = 3
+
+        # Ajouter automatiquement la première correction.
+        ajouter_ligne()
+
+        appliquer_theme()
+        page.update()
+        
     # ========================================================
     # MENU LATÉRAL
     # ========================================================
@@ -1327,6 +1727,11 @@ async def main(page: ft.Page):
                 label="Paramètres",
                 icon=ft.Icons.SETTINGS_OUTLINED,
                 selected_icon=ft.Icons.SETTINGS
+            ),
+             ft.NavigationDrawerDestination(
+                            label="Signaler un numéros incorrect",
+                            icon=ft.Icons.REPORT_OUTLINED,
+                            selected_icon=ft.Icons.REPORT
             ),
             ft.Divider(color=ft.Colors.GREY_700),
             ft.Container(expand=True),
